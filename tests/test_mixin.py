@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import random
-
 import torch
 
 from videodataset.dataset.base_dataset import BaseVideoDataset
@@ -26,18 +24,7 @@ def test_mixin_with_torch_dataset(test_video):
             return self.number_of_frames
 
         def __getitem__(self, idx):
-            got = False
-            while not got:
-                try:
-                    result = self.decode_video_frame(
-                        self.decoder,
-                        self.video_path,
-                        idx,
-                    )
-                    got = True
-                except Exception:
-                    idx = random.randint(0, len(self.frames) - 1)
-            return result
+            return self.decode_video_frame(self.decoder, self.video_path, idx)
 
     num_of_frames = 10
     dataset = MyDataset(num_of_frames, str(test_video))
