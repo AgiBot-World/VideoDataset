@@ -81,25 +81,24 @@ def worker_process(
     dataset = CustomDataset(root=local_dir)
 
     length = len(dataset)
+    steps = min(length, max_steps)
+    if not 0 <= warmup_steps < steps:
+        msg = f"warmup_steps must leave at least one measured step (available: {steps})"
+        raise ValueError(msg)
+
     random.seed(42)
     indices = list(range(length))
     random.shuffle(indices)
 
-    start_time = None
-    end_time = None
-    current_step = 0
-    try:
-        for _ in range(max_steps):
-            if current_step == warmup_steps:
-                start_time = time.time()
-            dataset[indices[current_step]]
-            current_step += 1
-        end_time = time.time()
-    except StopIteration:
-        end_time = time.time()
+    for step in range(warmup_steps):
+        dataset[indices[step]]
 
-    elapsed_time = end_time - start_time
-    train_step = current_step - warmup_steps
+    start_time = time.perf_counter()
+    for step in range(warmup_steps, steps):
+        dataset[indices[step]]
+
+    elapsed_time = time.perf_counter() - start_time
+    train_step = steps - warmup_steps
     throughput = VIDEO_GOP / 2 * len(dataset.video_keys) * train_step / elapsed_time
     logger.info(
         "iter dataset, elapsed: %f seconds, throughput is %f",
@@ -135,6 +134,10 @@ def main(
 
     for process in processes:
         process.join()
+
+    if any(process.exitcode != 0 for process in processes):
+        msg = "A dataset benchmark worker failed; cannot report total throughput"
+        raise RuntimeError(msg)
 
     results = []
     while not result_queue.empty():
