@@ -37,10 +37,9 @@ class BaseVideoDataset:
         return len(self.decoders)
 
     def get_decoder(self, decoder_key: str, codec: str) -> VideoDecoder:
-        """Retrieve a VideoDecoder for a specific key and codec. If the decoder
-        does not exist, it creates a new one and logs the creation.
-        """
-        if decoder_key not in self.decoders:
+        """Reuse the decoder for this key while its codec matches."""
+        decoder = self.decoders.get(decoder_key)
+        if decoder is None or decoder.codec() != codec:
             self.decoders[decoder_key] = VideoDecoder(self.device_id, codec)
             logger.debug(
                 "Created VideoDecoder %s with codec %s on device %s",
