@@ -8,10 +8,6 @@ from multiprocessing import Process, Queue
 from pathlib import Path
 
 import cv2
-import torchvision
-from torchcodec.decoders import VideoDecoder as CodecDecoder
-
-from videodataset import VideoDecoder
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
@@ -29,29 +25,28 @@ def cv2_decoder_process(
     warmup_steps: int,
     result_queue: Queue,
 ):
-    start_time = None
-    end_time = None
-    current_step = 0
-    try:
-        for i in range(max_steps):
-            if current_step == warmup_steps:
-                start_time = time.time()
-            cap = cv2.VideoCapture(str(video_path))
+    if not 0 <= warmup_steps < max_steps:
+        msg = "OpenCV requires at least one measured step after warmup"
+        raise ValueError(msg)
+
+    for i in range(max_steps):
+        if i == warmup_steps:
+            start_time = time.perf_counter()
+        cap = cv2.VideoCapture(str(video_path))
+        try:
             cap.set(cv2.CAP_PROP_POS_FRAMES, i)
-            current_frame_index = int(cap.get(cv2.CAP_PROP_POS_FRAMES))
-
-            while current_frame_index < i:
-                cap.grab()
-                current_frame_index += 1
-            cap.retrieve()
+            # The position refers to the next frame, not a frame ready to retrieve.
+            position = int(cap.get(cv2.CAP_PROP_POS_FRAMES))
+            while position < i and cap.grab():
+                position += 1
+            if position != i or not cap.read()[0]:
+                msg = f"OpenCV could not decode frame {i} of {video_path}"
+                raise RuntimeError(msg)
+        finally:
             cap.release()
-            current_step += 1
-        end_time = time.time()
-    except StopIteration:
-        end_time = time.time()
 
-    elapsed_time = end_time - start_time
-    train_step = current_step - warmup_steps
+    elapsed_time = time.perf_counter() - start_time
+    train_step = max_steps - warmup_steps
     throughput = train_step / elapsed_time
     logger.info(
         " elapsed: %f seconds, throughput is %f",
@@ -76,6 +71,8 @@ def torchcodec_decoder_process(
     result_queue: Queue,
     device: str = "cpu",
 ):
+    from torchcodec.decoders import VideoDecoder as CodecDecoder
+
     start_time = None
     end_time = None
     current_step = 0
@@ -122,6 +119,8 @@ def torchvision_decoder_process(
     result_queue: Queue,
     backend: str = "pyav",
 ):
+    import torchvision
+
     start_time = None
     end_time = None
     current_step = 0
@@ -175,6 +174,8 @@ def videodataset_process(
     warmup_steps: int,
     result_queue: Queue,
 ):
+    from videodataset import VideoDecoder
+
     start_time = None
     end_time = None
     current_step = 0
@@ -280,6 +281,9 @@ def main(
 
     for process in processes:
         process.join()
+    if any(process.exitcode != 0 for process in processes):
+        msg = "Decoder worker failed, refusing to report partial throughput"
+        raise RuntimeError(msg)
 
     results = []
     while not result_queue.empty():
